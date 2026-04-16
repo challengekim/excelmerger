@@ -1,6 +1,13 @@
 import { useState, useCallback } from 'react'
 import * as XLSX from 'xlsx'
 
+const MAX_FILE_SIZE = 50 * 1024 * 1024 // 50MB
+
+const isExcelFile = (file: File) => {
+  const lower = file.name.toLowerCase()
+  return lower.endsWith('.xlsx') || lower.endsWith('.xls')
+}
+
 interface UploadedFile {
   name: string
   file: File
@@ -15,17 +22,17 @@ function App() {
   const handleFileSelect = useCallback((selectedFiles: FileList | null) => {
     if (!selectedFiles) return
 
-    const MAX_FILE_SIZE = 50 * 1024 * 1024 // 50MB
-    const oversized = Array.from(selectedFiles).filter(
-      file => (file.name.endsWith('.xlsx') || file.name.endsWith('.xls')) && file.size > MAX_FILE_SIZE
-    )
+    const allFiles = Array.from(selectedFiles)
+    const excelFiles = allFiles.filter(isExcelFile)
+    const oversized = excelFiles.filter(f => f.size > MAX_FILE_SIZE)
+    const xlsxFiles = excelFiles.filter(f => f.size <= MAX_FILE_SIZE)
+
     if (oversized.length > 0) {
-      alert(`파일 크기 제한 초과 (최대 50MB):\n${oversized.map(f => f.name).join('\n')}`)
+      const list = oversized.map(f => `${f.name} (${(f.size / 1024 / 1024).toFixed(1)}MB)`).join('\n')
+      alert(`파일 크기 제한 초과 (최대 50MB):\n${list}`)
     }
 
-    const xlsxFiles = Array.from(selectedFiles).filter(
-      file => (file.name.endsWith('.xlsx') || file.name.endsWith('.xls')) && file.size <= MAX_FILE_SIZE
-    )
+    if (xlsxFiles.length === 0) return
 
     const newFiles: UploadedFile[] = xlsxFiles.map(file => ({
       name: file.name,
