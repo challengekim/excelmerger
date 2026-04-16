@@ -15,8 +15,16 @@ function App() {
   const handleFileSelect = useCallback((selectedFiles: FileList | null) => {
     if (!selectedFiles) return
 
+    const MAX_FILE_SIZE = 50 * 1024 * 1024 // 50MB
+    const oversized = Array.from(selectedFiles).filter(
+      file => (file.name.endsWith('.xlsx') || file.name.endsWith('.xls')) && file.size > MAX_FILE_SIZE
+    )
+    if (oversized.length > 0) {
+      alert(`파일 크기 제한 초과 (최대 50MB):\n${oversized.map(f => f.name).join('\n')}`)
+    }
+
     const xlsxFiles = Array.from(selectedFiles).filter(
-      file => file.name.endsWith('.xlsx') || file.name.endsWith('.xls')
+      file => (file.name.endsWith('.xlsx') || file.name.endsWith('.xls')) && file.size <= MAX_FILE_SIZE
     )
 
     const newFiles: UploadedFile[] = xlsxFiles.map(file => ({
