@@ -12,6 +12,7 @@ interface UploadedFile {
   name: string
   file: File
   sheetName: string
+  sheetCount: number
 }
 
 function App() {
@@ -19,7 +20,7 @@ function App() {
   const [isProcessing, setIsProcessing] = useState(false)
   const [isDragOver, setIsDragOver] = useState(false)
 
-  const handleFileSelect = useCallback((selectedFiles: FileList | null) => {
+  const handleFileSelect = useCallback(async (selectedFiles: FileList | null) => {
     if (!selectedFiles) return
 
     const allFiles = Array.from(selectedFiles)
@@ -34,11 +35,25 @@ function App() {
 
     if (xlsxFiles.length === 0) return
 
-    const newFiles: UploadedFile[] = xlsxFiles.map(file => ({
-      name: file.name,
-      file,
-      sheetName: file.name.replace(/\.(xlsx|xls)$/i, '')
-    }))
+    // 각 파일의 시트 개수를 미리 읽어 다중 시트 여부를 표시한다.
+    const newFiles: UploadedFile[] = await Promise.all(
+      xlsxFiles.map(async file => {
+        let sheetCount = 1
+        try {
+          const buf = await file.arrayBuffer()
+          const wb = XLSX.read(buf, { type: 'array', bookSheets: true })
+          sheetCount = wb.SheetNames.length || 1
+        } catch {
+          sheetCount = 1
+        }
+        return {
+          name: file.name,
+          file,
+          sheetName: file.name.replace(/\.(xlsx|xls)$/i, ''),
+          sheetCount,
+        }
+      })
+    )
 
     setFiles(prev => [...prev, ...newFiles])
   }, [])
@@ -77,24 +92,37 @@ function App() {
     try {
       const newWorkbook = XLSX.utils.book_new()
 
+      // Excel 시트 이름 최대 31자 + 중복 방지. 이미 추가된 이름과 겹치면 숫자 접미사를 붙인다.
+      const uniqueSheetName = (base: string) => {
+        let name = (base || 'Sheet').slice(0, 31)
+        let counter = 1
+        while (newWorkbook.SheetNames.includes(name)) {
+          const suffix = `_${counter}`
+          name = (base || 'Sheet').slice(0, 31 - suffix.length) + suffix
+          counter++
+        }
+        return name
+      }
+
       for (const uploadedFile of files) {
         const arrayBuffer = await uploadedFile.file.arrayBuffer()
         const workbook = XLSX.read(arrayBuffer, { type: 'array' })
 
-        // 각 파일의 첫 번째 시트를 가져옴
-        const firstSheetName = workbook.SheetNames[0]
-        const worksheet = workbook.Sheets[firstSheetName]
-
-        // 시트 이름 중복 방지
-        let sheetName = uploadedFile.sheetName.slice(0, 31) // Excel 시트 이름 최대 31자
-        let counter = 1
-        while (newWorkbook.SheetNames.includes(sheetName)) {
-          const suffix = `_${counter}`
-          sheetName = uploadedFile.sheetName.slice(0, 31 - suffix.length) + suffix
-          counter++
+        // 파일 안의 "모든" 시트를 보존한다.
+        // - 시트가 1개면 사용자가 지정한 이름을 사용
+        // - 여러 개면 각 원본 시트 이름을 그대로 사용(다중 시트 파일도 시트 손실 없음)
+        const isSingleSheet = workbook.SheetNames.length === 1
+        for (const originalName of workbook.SheetNames) {
+          const worksheet = workbook.Sheets[originalName]
+          if (!worksheet) continue
+          const base = isSingleSheet ? uploadedFile.sheetName : originalName
+          XLSX.utils.book_append_sheet(newWorkbook, worksheet, uniqueSheetName(base))
         }
+      }
 
-        XLSX.utils.book_append_sheet(newWorkbook, worksheet, sheetName)
+      if (newWorkbook.SheetNames.length === 0) {
+        alert('병합할 시트를 찾지 못했습니다.')
+        return
       }
 
       // 다운로드
@@ -176,16 +204,22 @@ function App() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm text-gray-500 truncate">{file.name}</p>
-                    <div className="mt-1 flex items-center gap-2">
-                      <label className="text-xs text-gray-400">시트 이름:</label>
-                      <input
-                        type="text"
-                        value={file.sheetName}
-                        onChange={(e) => updateSheetName(index, e.target.value)}
-                        className="flex-1 text-sm border border-gray-200 rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                        maxLength={31}
-                      />
-                    </div>
+                    {file.sheetCount > 1 ? (
+                      <p className="mt-1 text-xs text-blue-600">
+                        시트 {file.sheetCount}개 — 원본 시트 이름 그대로 모두 보존됩니다
+                      </p>
+                    ) : (
+                      <div className="mt-1 flex items-center gap-2">
+                        <label className="text-xs text-gray-400">시트 이름:</label>
+                        <input
+                          type="text"
+                          value={file.sheetName}
+                          onChange={(e) => updateSheetName(index, e.target.value)}
+                          className="flex-1 text-sm border border-gray-200 rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                          maxLength={31}
+                        />
+                      </div>
+                    )}
                   </div>
                   <button
                     onClick={(e) => {
